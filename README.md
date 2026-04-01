@@ -1,3 +1,4 @@
+[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/Nvxy3054)
 # ETL Pipeline — Amman Digital Market
 
 ## Overview
@@ -34,6 +35,21 @@ python etl_pipeline.py
 ## Quality Checks
 
 <!-- What validations are performed and why? -->
+The pipeline produces:
+
+PostgreSQL table: customer_analytics
+CSV file: output/customer_analytics.csv
+
+Columns in the customer summary:
+
+| Column          | Description                                   |
+| --------------- | --------------------------------------------- |
+| customer_id     | Unique identifier of the customer             |
+| customer_name   | Customer name                                 |
+| total_orders    | Count of distinct orders                      |
+| total_revenue   | Sum of line totals for all orders             |
+| avg_order_value | Average value per order                       |
+| top_category    | Most profitable product category per customer |
 
 ---
 
