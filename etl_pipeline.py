@@ -9,85 +9,152 @@ import os
 
 
 def extract(engine):
-    """Extract all source tables from PostgreSQL into DataFrames.
+    customers = pd.read_sql("SELECT * FROM customers", engine)
+    products = pd.read_sql("SELECT * FROM products", engine)
+    orders = pd.read_sql("SELECT * FROM orders", engine)
+    order_items = pd.read_sql("SELECT * FROM order_items", engine)
 
-    Args:
-        engine: SQLAlchemy engine connected to the amman_market database
+    print("✅ Extracted tables:")
+    print("customers:", len(customers))
+    print("products:", len(products))
+    print("orders:", len(orders))
+    print("order_items:", len(order_items))
 
-    Returns:
-        dict: {"customers": df, "products": df, "orders": df, "order_items": df}
-    """
-    # TODO: Implement extraction
-    pass
+    return {
+        "customers": customers,
+        "products": products,
+        "orders": orders,
+        "order_items": order_items,
+    }
 
 
 def transform(data_dict):
-    """Transform raw data into customer-level analytics summary.
 
-    Steps:
-    1. Join orders with order_items and products
-    2. Compute line_total (quantity * unit_price)
-    3. Filter out cancelled orders (status = 'cancelled')
-    4. Filter out suspicious quantities (quantity > 100)
-    5. Aggregate to customer level: total_orders, total_revenue,
-       avg_order_value, top_category
+    customers = data_dict["customers"]
+    products = data_dict["products"]
+    orders = data_dict["orders"]
+    order_items = data_dict["order_items"]
 
-    Args:
-        data_dict: dict of DataFrames from extract()
+    # join orders + order_items
+    df = orders.merge(order_items, on="order_id")
 
-    Returns:
-        DataFrame: customer-level summary with columns:
-            customer_id, customer_name, city, total_orders,
-            total_revenue, avg_order_value, top_category
-    """
-    # TODO: Implement transformation
-    pass
+    # join products
+    df = df.merge(products, on="product_id")
 
+    # filter cancelled orders
+    df = df[df["status"] != "cancelled"]
+
+    # filter suspicious quantities
+    df = df[df["quantity"] <= 100]
+
+    # compute line total
+    df["line_total"] = df["quantity"] * df["unit_price"]
+
+    # -------- customer aggregations --------
+
+    customer_summary = df.groupby("customer_id").agg(
+        total_orders=("order_id", "nunique"),
+        total_revenue=("line_total", "sum"),
+    ).reset_index()
+
+    customer_summary["avg_order_value"] = (
+        customer_summary["total_revenue"]
+        / customer_summary["total_orders"]
+    )
+
+    # -------- top category --------
+    cat_rev = (
+        df.groupby(["customer_id", "category"])["line_total"]
+        .sum()
+        .reset_index()
+    )
+
+    top_category = (
+        cat_rev.sort_values(
+            ["customer_id", "line_total"],
+            ascending=[True, False]
+        )
+        .drop_duplicates("customer_id")
+        [["customer_id", "category"]]
+        .rename(columns={"category": "top_category"})
+    )
+
+    customer_summary = customer_summary.merge(
+        top_category, on="customer_id"
+    )
+
+    # add customer info
+    customer_summary = customer_summary.merge(
+        customers[["customer_id", "customer_name", "city"]],
+        on="customer_id"
+    )
+
+    print("✅ Transform complete:", len(customer_summary), "customers")
+
+    return customer_summary
 
 def validate(df):
-    """Run data quality checks on the transformed DataFrame.
 
-    Checks:
-    - No nulls in customer_id or customer_name
-    - total_revenue > 0 for all customers
-    - No duplicate customer_ids
-    - total_orders > 0 for all customers
+    results = {}
 
-    Args:
-        df: transformed customer summary DataFrame
+    results["no_null_ids"] = (
+        df["customer_id"].notnull().all()
+        and df["customer_name"].notnull().all()
+    )
 
-    Returns:
-        dict: {check_name: bool} for each check
+    results["positive_revenue"] = (df["total_revenue"] > 0).all()
 
-    Raises:
-        ValueError: if any critical check fails
-    """
-    # TODO: Implement validation
-    pass
+    results["no_duplicates"] = not df["customer_id"].duplicated().any()
 
+    results["positive_orders"] = (df["total_orders"] > 0).all()
+
+    for k, v in results.items():
+        print(f"{k}: {'PASS' if v else 'FAIL'}")
+
+    if not all(results.values()):
+        raise ValueError("❌ Data validation failed")
+
+    print("✅ Validation passed")
+
+    return results
 
 def load(df, engine, csv_path):
-    """Load customer summary to PostgreSQL table and CSV file.
 
-    Args:
-        df: validated customer summary DataFrame
-        engine: SQLAlchemy engine
-        csv_path: path for CSV output
-    """
-    # TODO: Implement loading
-    pass
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
 
+    df.to_sql(
+        "customer_analytics",
+        engine,
+        if_exists="replace",
+        index=False
+    )
+
+    df.to_csv(csv_path, index=False)
+
+    print(f"✅ Loaded {len(df)} rows")
 
 def main():
-    """Orchestrate the ETL pipeline: extract -> transform -> validate -> load."""
-    # TODO: Implement main orchestration
-    # 1. Create engine from DATABASE_URL env var (or default)
-    # 2. Extract
-    # 3. Transform
-    # 4. Validate
-    # 5. Load to customer_summary table and output/customer_analytics.csv
-    pass
 
+    db_url = os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://postgres:postgres@localhost:5432/amman_market"
+    )
+
+    engine = create_engine(db_url)
+
+    print("🚀 Starting ETL pipeline")
+
+    data = extract(engine)
+    transformed = transform(data)
+    validate(transformed)
+
+    load(
+        transformed,
+        engine,
+        "output/customer_analytics.csv"
+    )
+
+    print("🎉 ETL pipeline completed")
 
 if __name__ == "__main__":
     main()
